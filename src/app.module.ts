@@ -7,6 +7,7 @@ import { UrlsModule } from './urls/urls.module';
 import { AppThrottlerModule } from './throttler/app-throttler.module';
 import { RedisModule } from './redis/redis.module';
 import { HealthModule } from './health/health.module';
+import { RobotsController } from './robots.controller';
 import { parseAllowedHosts } from './urls/allowed-hosts';
 
 @Module({
@@ -23,7 +24,7 @@ import { parseAllowedHosts } from './urls/allowed-hosts';
     }),
     AppThrottlerModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, RobotsController],
   providers: [AppService],
 })
 export class AppModule {}

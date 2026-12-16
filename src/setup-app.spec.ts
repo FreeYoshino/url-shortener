@@ -1,15 +1,17 @@
 import { INestApplication } from '@nestjs/common';
 import { parseTrustProxy, setupApp } from './setup-app';
 
-function fakeApp(): { app: INestApplication; set: jest.Mock } {
+function fakeApp(): { app: INestApplication; set: jest.Mock; use: jest.Mock } {
   const set = jest.fn();
+  const use = jest.fn();
   const app = {
+    use,
     useGlobalPipes: jest.fn(),
     setGlobalPrefix: jest.fn(),
     getHttpAdapter: () => ({ getInstance: () => ({ set }) }),
   };
 
-  return { app: app as unknown as INestApplication, set };
+  return { app: app as unknown as INestApplication, set, use };
 }
 
 describe('parseTrustProxy', () => {

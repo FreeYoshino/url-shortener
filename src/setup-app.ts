@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { RequestMethod, ValidationPipe } from '@nestjs/common';
+import { noindexMiddleware } from './common/noindex.middleware';
 
 /**
  * Parses TRUST_PROXY as the number of reverse-proxy hops to trust when Express
@@ -26,6 +27,10 @@ export function parseTrustProxy(raw: string | undefined): number {
 }
 
 export function setupApp(app: INestApplication): INestApplication {
+  // Discourage search engines and scanners from indexing the demo on every
+  // response (API, redirects, health, robots.txt).
+  app.use(noindexMiddleware);
+
   // Behind a platform proxy (e.g. Render), set TRUST_PROXY=1 so req.ip comes
   // from X-Forwarded-For and rate limiting stays per client. 0 leaves Express'
   // default in place, which is right for local or direct connections.
