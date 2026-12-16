@@ -48,7 +48,7 @@
 
 ## 線上 Demo
 
-公開展示位址：**https://url-shortener-60oh.onrender.com**（Render 免費方案，Singapore）
+公開展示位址：[`https://url-shortener-60oh.onrender.com`](https://url-shortener-60oh.onrender.com)（Render 免費方案，Singapore）
 
 可點擊範例：[`https://url-shortener-60oh.onrender.com/uFWT5o0N`](https://url-shortener-60oh.onrender.com/uFWT5o0N) → 導向本專案 GitHub repo。
 
