@@ -51,6 +51,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      TRUST_PROXY: ${TRUST_PROXY:-0}
       DATABASE_URL: postgresql://${DB_USERNAME}:${DB_PASSWORD:?DB_PASSWORD is required}@db:5432/${DB_DATABASE}?schema=public
       THROTTLE_TTL_MS: ${THROTTLE_TTL_MS:-60000}
       THROTTLE_LIMIT: ${THROTTLE_LIMIT:-30}
