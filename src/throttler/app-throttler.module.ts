@@ -22,7 +22,8 @@ import { RedisService } from '../redis/redis.service';
         errorMessage: 'Too many requests, please try again later.',
         storage: new RedisThrottlerStorage(redisService),
 
-        // TODO: Add Custom Tracker to avoid docker container IPs being counted as unique users
+        // The default tracker keys on req.ip (normalized). Behind a platform proxy
+        // set TRUST_PROXY so req.ip is the real client instead of the proxy's IP.
       }),
     }),
   ],
