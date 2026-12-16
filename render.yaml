@@ -1,0 +1,34 @@
+# Exported from Render on 2026-12-16T10:58:40Z
+#
+# IaC record of the production web service. Only secrets keep `sync: false`
+# (values are entered in the Render dashboard); non-secret settings are inlined
+# so rebuilding from this file only asks for DATABASE_URL and REDIS_URL.
+# DATABASE_URL here is the Neon pooled URL; REDIS_URL is the Upstash rediss:// URL.
+version: "1"
+projects:
+- name: My project
+  environments:
+  - name: Production
+    services:
+    - type: web
+      name: url-shortener
+      runtime: docker
+      repo: https://github.com/FreeYoshino/url-shortener
+      branch: main
+      plan: free
+      envVars:
+      - key: DEMO_ALLOWED_HOSTS
+        value: "github.com"
+      - key: ENABLE_ADMIN_API
+        value: "false"
+      - key: TRUST_PROXY
+        value: "2"
+      - key: REDIS_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      region: singapore
+      healthCheckPath: /health
+      dockerContext: .
+      dockerfilePath: ./Dockerfile
+      autoDeployTrigger: "off"

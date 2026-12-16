@@ -1,13 +1,15 @@
 # url-shortener — 短網址服務
 
-一個基於 **NestJS** 建構的 URL Shortening Service（短網址服務），靈感來自 [roadmap.sh](https://roadmap.sh) 的 URL Shortening Service 專案。提供長網址縮短、短碼重定向、點擊統計、Redis 快取、分散式請求限流，以及可切換的管理 API 與轉址目標白名單等功能。
+一個基於 **NestJS** 建構的 URL Shortening Service（短網址服務），靈感來自 [roadmap.sh](https://roadmap.sh) 的 URL Shortening Service 專案。提供長網址縮短、短碼重定向、點擊統計、Redis 快取、分散式請求限流、可切換的管理 API 與轉址目標白名單，並部署在 Render 公開展示。
 
 ## 目錄
 
 - [技術棧](#技術棧)
 - [核心功能](#核心功能)
+- [線上 Demo](#線上-demo)
 - [架構](#架構)
 - [開始使用](#開始使用)
+- [部署（Render）](#部署render)
 - [Redis 快取](#redis-快取)
 - [請求限流](#請求限流)
 - [API 介面開關與 Demo 暴露面](#api-介面開關與-demo-暴露面)
@@ -18,17 +20,19 @@
 
 ## 技術棧
 
-| 類別              | 技術                             |
-| ----------------- | -------------------------------- |
-| 框架              | [NestJS](https://nestjs.com/) 12 |
-| 語言              | TypeScript 6                     |
-| 資料庫            | PostgreSQL 16                    |
-| ORM               | Prisma 7                         |
-| 快取 / 限流狀態   | Redis 7 + ioredis 6              |
-| 限流              | `@nestjs/throttler` 6.7.1        |
-| 容器化            | Docker + Docker Compose          |
-| 靜態檢查 / 格式化 | oxlint + Prettier                |
-| 測試              | Jest + Supertest                 |
+| 類別              | 技術                                                       |
+| ----------------- | ---------------------------------------------------------- |
+| 框架              | [NestJS](https://nestjs.com/) 12                           |
+| 語言              | TypeScript 6                                               |
+| 資料庫            | PostgreSQL 16                                              |
+| ORM               | Prisma 7                                                   |
+| 快取 / 限流狀態   | Redis 7 + ioredis 6                                        |
+| 限流              | `@nestjs/throttler` 6.7.1                                  |
+| 容器化            | Docker + Docker Compose                                    |
+| 部署              | Render（Docker, Singapore, Free）+ Neon 18 + Upstash Redis |
+| CI/CD             | GitHub Actions（CI + deploy workflow）                     |
+| 靜態檢查 / 格式化 | oxlint + Prettier                                          |
+| 測試              | Jest + Supertest                                           |
 
 ## 核心功能
 
@@ -39,6 +43,20 @@
 - **分散式請求限流** — 依來源 IP 限制各端點頻率，計數存放於 Redis，多個 instance 共用；超額回 `429`。
 - **API 暴露面開關** — `ENABLE_ADMIN_API=false` 時卸載 `PUT` / `DELETE` / `statistics`，管理路由回 `404`。
 - **轉址目標白名單** — 只接受 `http` / `https`，hostname 精確比對；create / update 違反回 `400`，白名單收緊前的既有資料轉址回 `404`。
+- **健康檢查** — `GET /health` 檢查 DB（`SELECT 1`）與 Redis（`PING`）：DB 失敗回 `503`，Redis 失敗仍回 `200` 並標 `redis: "down"`（符合 fail-open 設計）；`@SkipThrottle()` 不受限流影響。
+- **防止索引** — 所有回應帶 `X-Robots-Tag: noindex`；`GET /robots.txt` 回 `User-agent: *` / `Disallow: /`。
+
+## 線上 Demo
+
+公開展示位址：**https://url-shortener-60oh.onrender.com**（Render 免費方案，Singapore）
+
+可點擊範例：[`https://url-shortener-60oh.onrender.com/uFWT5o0N`](https://url-shortener-60oh.onrender.com/uFWT5o0N) → 導向本專案 GitHub repo。
+
+- **第一次開啟可能較慢（約 15–60 秒）**：Render 免費方案 15 分鐘無流量即休眠，加上 Neon 計算 5 分鐘無查詢會休眠；實測喚醒約 19 秒。
+- **demo profile**：`ENABLE_ADMIN_API=false`（`PUT` / `DELETE` / `statistics` 回 `404`）、`DEMO_ALLOWED_HOSTS=github.com`（白名單外 `POST` 回 `400`、既有資料轉址回 `404`）。`POST /api/urls` 仍公開但受限流（10 次 / 分 / IP）。
+- **不被搜尋引擎索引**：所有回應帶 `X-Robots-Tag: noindex`，`GET /robots.txt` 為 `Disallow: /`。
+- **健康檢查**：`GET /health` 回 `{"status":"ok","db":"up","redis":"up"}`。
+- 這是展示用實例，資料可能被清空。
 
 ## 架構
 
@@ -79,7 +97,8 @@ cp .env.example .env
 
 **2. 伺服器**
 
-- `PORT` — 開發環境對外映射的連接埠（預設 `3000`）；容器內的應用程式固定監聽 `3000`。
+- `PORT` — 開發環境對外映射的連接埠（預設 `3000`）；容器內的應用程式固定監聽 `3000`。雲平台上由平台注入（Render 預設 `10000`）。
+- `TRUST_PROXY` — 信任的反向代理層數（非負整數），決定 Express 從 `X-Forwarded-For` 解析 `req.ip` 的方式。本機直連用預設 `0`；Render 是 Cloudflare → Render LB 兩層，設 `2`。**不可填 `true`**（等於信任客戶端自送的標頭，限流可被偽造繞過）；非法值（`true`、負數、小數等）會讓 app **啟動失敗**。
 
 **3. Redis**
 
@@ -182,7 +201,7 @@ docker compose --env-file .env.production -f docker-compose.prod.yml up -d --bui
 ```
 
 - `migrate` 屬於 `tools` profile，平常的 `up` 不會執行它 —— **順序不能顛倒**，否則 app 會連上一個沒有資料表的資料庫。
-- app 服務設有 healthcheck，`docker compose --env-file .env.production -f docker-compose.prod.yml ps` 應顯示 `healthy`。但它只確認 HTTP 服務已啟動（`GET /api` 不查資料庫），若漏跑遷移，`healthy` 照樣出現，實際打 API 才會回 `500`。
+- app 服務的 healthcheck 打 `GET /health`：DB `SELECT 1` 失敗時回 `503`、容器進入 `unhealthy`；Redis 失敗仍回 `200`（body 標 `redis: "down"`，符合 fail-open）。`SELECT 1` 不需要資料表存在，**若漏跑遷移 `healthy` 仍可能出現**，實際打 API 才會回 `500`。
 - Redis 以 `requirepass` 啟動，`REDIS_URL` 由 compose 以 `REDIS_PASSWORD` 組出；Redis 沒有資料卷，重啟後 cache / 限流狀態消失是預期行為。
 - demo profile 預設 `ENABLE_ADMIN_API=false`，並套用 `.env.production.example` 的 `DEMO_ALLOWED_HOSTS`。若白名單格式錯誤，app 會啟動失敗，容器依 `restart: unless-stopped` 反覆重啟；`docker compose --env-file .env.production -f docker-compose.prod.yml logs app` 會顯示 `Invalid allowed host "..."`。
 - 停止：把 `up -d --build` 換成 `down`（預設保留 `postgres_prod_data` 資料卷）。
@@ -231,6 +250,68 @@ docker compose exec redis redis-cli --scan --pattern 'url:*'
 docker compose exec redis redis-cli --scan --pattern 'throttle:*'
 ```
 
+## 部署（Render）
+
+正式 demo 部署在 **Render 免費方案（Singapore）**，資料層使用 managed services，不在 app 主機上維運容器與資料卷。
+
+| 元件       | 服務                            | 設定 / 用途                                                                                                                                |
+| :--------- | :------------------------------ | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| app        | Render Web Service（Docker）    | 從 repo 的 `Dockerfile` 建置，最後一個 stage 是 `prod`（Render 不指定 build target）；`render.yaml` 記錄服務設定；`autoDeployTrigger: off` |
+| PostgreSQL | Neon（Singapore）               | app 執行期用 **pooled** 連線字串；CI 遷移用 **direct**                                                                                     |
+| Redis      | Upstash（Singapore、強制 TLS）  | `REDIS_URL` 是 `rediss://`；已驗證 `EVAL` 與 `TIME` 可用（限流 Lua script 依賴）                                                           |
+| CI/CD      | GitHub Actions                  | `ci.yml` 驗證；`deploy.yml` 在 CI 於 `main` 成功後執行遷移與觸發部署                                                                       |
+| 機密       | GitHub Environment `production` | `DATABASE_DIRECT_URL`、`RENDER_DEPLOY_HOOK`；Render 端的 `DATABASE_URL`、`REDIS_URL` 以 `sync: false` 在 dashboard 填                      |
+
+Render 的環境變數（`render.yaml` 中非機密值已內嵌）：
+
+| 變數                              | 值                      | 說明                                        |
+| :-------------------------------- | :---------------------- | :------------------------------------------ |
+| `DATABASE_URL`                    | Neon **pooled** URL     | 執行期連線；dashboard 設定（`sync: false`） |
+| `REDIS_URL`                       | Upstash `rediss://` URL | 含密碼；dashboard 設定（`sync: false`）     |
+| `TRUST_PROXY`                     | `2`                     | Cloudflare + Render LB 兩層代理             |
+| `ENABLE_ADMIN_API`                | `false`                 | demo profile                                |
+| `DEMO_ALLOWED_HOSTS`              | `github.com`            | 精確 hostname 白名單                        |
+| `THROTTLE_*` / `URL_CACHE_TTL_MS` | 沿用程式內預設          | 未設定時的預設值見「開始使用」              |
+| `PORT`                            | 平台注入（`10000`）     | `main.ts` 已讀 `PORT`，不需設定             |
+
+### 部署流程
+
+1. push 到 `main` → `ci.yml`（typecheck、lint、format、unit、e2e、build、Docker smoke）
+2. CI 成功 → `deploy.yml`（`workflow_run`，只匹配 `main`）以 CI 驗過的 commit 執行：
+   - `docker build --target base`（`base` image 含 Prisma CLI 與 `prisma/`；`prod` image 刻意不含）
+   - 對 `DATABASE_DIRECT_URL` 執行 `npx prisma migrate deploy`
+   - **遷移成功後**才 `POST $RENDER_DEPLOY_HOOK` 觸發 Render 建置與上線
+3. `deploy.yml` 以 `concurrency` 序列化部署（不中途取消），並提供 `workflow_dispatch` 手動執行
+4. Render 的 `autoDeployTrigger: off`：push 本身不會部署，避免搶在遷移完成前啟動新版本
+
+遷移只前進、不回滾；`migrate deploy` 本身 idempotent（對同一個 DB 連跑兩次安全）。
+
+### 健康檢查
+
+`GET /health`（在 `/api` 前綴之外）檢查 DB 與 Redis：
+
+| 情境                  | 狀態碼 | body                                                    |
+| :-------------------- | :----- | :------------------------------------------------------ |
+| 全部正常              | `200`  | `{"status":"ok","db":"up","redis":"up"}`                |
+| Redis 不可用、DB 正常 | `200`  | `{"status":"ok","db":"up","redis":"down"}`（fail-open） |
+| DB 不可用             | `503`  | `{"status":"error","db":"down","redis":"..."}`          |
+
+- `@SkipThrottle()`：平台探活不會被限流擋下
+- 沿用既有 `PrismaService`（`SELECT 1`）與 `RedisService`（`PING`），每項探測上限 5 秒
+- 路徑是 `/health` 而非 `/api/health`：`setupApp` 對 `:shortCode` 的 global prefix exclude 會比對任何單段 GET 路徑，根路徑才不會被 `/api` 前綴規則影響
+
+### 代理後的真實 IP 與限流
+
+請求鏈是「客戶端 → Cloudflare → Render load balancer → app」兩層代理：
+
+- `TRUST_PROXY=2` 讓 Express 的 `req.ip` 解析到真實客戶端（實測 `1` 會取到變動的中介位址，同一客戶端被拆到多個限流桶）
+- 限流 tracker 進一步優先讀 Cloudflare 的 `CF-Connecting-IP`、沒有時 fallback `req.ip`；Cloudflare 會拒絕客戶端偽造的 `CF-Connecting-IP`（`403`），該值不可偽造
+- 偽造的 `X-Forwarded-For` 不影響桶；`TRUST_PROXY` 永不設 `true`
+
+### Rollback
+
+- **Rollback**：Render Dashboard → 服務 → Deploys → 對上一個成功版本 **Rollback**；部署歷史保留舊版本，不需 registry tag。資料庫遷移只前進，rollback 應用程式碼不會回滾 schema。
+
 ## Redis 快取
 
 Redis 在這個服務扮演兩個角色：URL 快取與分散式限流計數。本節聚焦快取；限流機制見「請求限流」，失敗時的行為見「失敗邊界」。
@@ -252,7 +333,7 @@ Redis 只存放可重建的狀態，不是 source of truth；prod 的 Redis 沒�
 
 ## 請求限流
 
-以 [`@nestjs/throttler`](https://github.com/nestjs/throttler) 實作。`ThrottlerGuard` 以全域 Guard 註冊，因此**之後新增的端點會自動受保護**；追蹤鍵為來源 IP，計數存放於 **Redis**，由自寫的 `RedisThrottlerStorage` 以 Lua script 原子遞增，多個 app instance 共用同一組計數。Redis 故障時 fail-open（放行並記 warn），此時不提供嚴格限流；詳細邊界見「失敗邊界」。
+以 [`@nestjs/throttler`](https://github.com/nestjs/throttler) 實作。`ThrottlerGuard` 以全域 Guard 註冊，因此**之後新增的端點會自動受保護**；追蹤鍵為來源 IP（優先 Cloudflare 的 `CF-Connecting-IP`、沒有時 fallback `req.ip`，經 `normalizeIp` 正規化 IPv6 /64；見「部署（Render）」一節），計數存放於 **Redis**，由自寫的 `RedisThrottlerStorage` 以 Lua script 原子遞增，多個 app instance 共用同一組計數。Redis 故障時 fail-open（放行並記 warn），此時不提供嚴格限流；詳細邊界見「失敗邊界」。
 
 | 端點                      | 預設額度        | 額度來源                                         |
 | :------------------------ | :-------------- | :----------------------------------------------- |
@@ -393,13 +474,14 @@ curl -i -X POST http://localhost:3000/api/urls \
 
 快取與限流都採 **fail-open**：Redis 故障時不讓請求失敗，但會失去部分保護。
 
-| 情境                           | 行為                              | 代價                          |
-| :----------------------------- | :-------------------------------- | :---------------------------- |
-| Redis 不可用                   | 快取回源 DB；限流放行；請求不 500 | 暫時沒有嚴格限流              |
-| 快取 `set` / `invalidate` 失敗 | 只記 warn，不讓業務請求失敗       | 舊值可能留到 TTL 到期         |
-| Redis 啟動時不可用             | app 仍可啟動，背景重連            | 開機初期沒有快取 / 分散式限流 |
-| 多個 app instance              | 共用同一組 Redis 計數             | 需要 Redis 可用               |
-| Redis 重啟                     | cache / throttle 狀態遺失         | 短暫冷啟動，狀態會重建        |
+| 情境                           | 行為                              | 代價                                  |
+| :----------------------------- | :-------------------------------- | :------------------------------------ |
+| Redis 不可用                   | 快取回源 DB；限流放行；請求不 500 | 暫時沒有嚴格限流                      |
+| 快取 `set` / `invalidate` 失敗 | 只記 warn，不讓業務請求失敗       | 舊值可能留到 TTL 到期                 |
+| Redis 啟動時不可用             | app 仍可啟動，背景重連            | 開機初期沒有快取 / 分散式限流         |
+| 多個 app instance              | 共用同一組 Redis 計數             | 需要 Redis 可用                       |
+| PostgreSQL 不可用              | `/health` 回 `503`                | 平台探活失敗、instance 被標 unhealthy |
+| Redis 重啟                     | cache / throttle 狀態遺失         | 短暫冷啟動，狀態會重建                |
 
 補充：
 
@@ -439,11 +521,12 @@ url-shortener/
 │   ├── migrations/              # 遷移檔（依時間命名）
 │   └── schema.prisma
 ├── src/
-│   ├── common/                  # ThrottledLogger
+│   ├── common/                  # ThrottledLogger、noindex middleware
 │   ├── generated/prisma/        # Prisma Client（gitignore，需執行 generate）
+│   ├── health/                  # GET /health（DB / Redis 探測）
 │   ├── prisma/                  # PrismaModule / PrismaService
 │   ├── redis/                   # RedisModule / RedisService / error helper
-│   ├── throttler/               # 全域限流、RedisThrottlerStorage
+│   ├── throttler/               # 全域限流、RedisThrottlerStorage、client-ip-tracker
 │   ├── urls/
 │   │   ├── dto/                      # 請求與回應 DTO
 │   │   ├── admin-urls.controller.ts  # PUT / DELETE / statistics（可由開關卸載）
@@ -457,12 +540,21 @@ url-shortener/
 │   │   └── analytics.service.ts      # 點擊紀錄與統計
 │   ├── app.module.ts
 │   ├── main.ts
-│   └── setup-app.ts                  # 全域 pipe、路由前綴
+│   ├── robots.controller.ts          # GET /robots.txt
+│   └── setup-app.ts                  # 全域 pipe、路由前綴、noindex middleware、trust proxy
 ├── test/                             # E2E 測試；需 PostgreSQL + Redis DB15
+│   ├── client-ip-tracker.e2e-spec.ts # CF-Connecting-IP tracker 分桶
+│   ├── health.e2e-spec.ts            # /health 語義與不被限流
+│   ├── noindex.e2e-spec.ts           # X-Robots-Tag 與 robots.txt
+│   ├── trust-proxy.e2e-spec.ts       # TRUST_PROXY 的 XFF 隔離與防偽
 │   ├── api-surface.e2e-spec.ts       # 管理 API 關閉時的路由面
 │   ├── demo-exposure.e2e-spec.ts     # demo profile 的三層白名單
 │   └── ...
-├── Dockerfile                   # Multi-stage：dev / test / builder / prod
+├── .github/workflows/
+│   ├── ci.yml                   # 靜態檢查、測試、build、Docker smoke
+│   └── deploy.yml               # main CI 成功 → base image migrate → Render deploy hook
+├── Dockerfile                   # Multi-stage：dev / test / builder / prod（prod 必須在最後）
+├── render.yaml                  # Render Blueprint（IaC 紀錄）
 ├── docker-compose.yml           # 開發：db + redis + app（bind mount + hot reload）
 ├── docker-compose.test.yml      # 測試：tmpfs Postgres + Redis + 單元 + E2E
 ├── docker-compose.prod.yml      # 正式：prod 映像 + Redis + 顯式 migrate 服務
@@ -498,6 +590,12 @@ url-shortener/
    - `UrlsModule.register()` 動態模組與 `ENABLE_ADMIN_API` 開關（關閉時管理路由回 `404`）
    - 轉址白名單三層（create / update 400、redirect 404）、精確 hostname、僅 `http` / `https`
    - 白名單設定 fail-fast；`api-surface` 與 `demo-exposure` e2e
+10. `feat/deploy` — **部署與公開 Demo**（✅）
+
+- Render（Singapore, Free）+ Neon（pooled / direct）+ Upstash（`rediss://`）；`render.yaml`
+- `TRUST_PROXY`、`CF-Connecting-IP` tracker、`GET /health`、`X-Robots-Tag: noindex` / `robots.txt`
+- `deploy.yml`：CI 通過 → `base` image 跑 `prisma migrate deploy` → Render deploy hook
+- live URL 與可點擊範例見「線上 Demo」
 
 ## License
 

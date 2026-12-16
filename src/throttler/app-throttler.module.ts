@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { RedisThrottlerStorage } from './redis-throttler-storage';
+import { getClientTracker } from './client-ip-tracker';
 import { RedisModule } from '../redis/redis.module';
 import { RedisService } from '../redis/redis.service';
 
@@ -22,7 +23,9 @@ import { RedisService } from '../redis/redis.service';
         errorMessage: 'Too many requests, please try again later.',
         storage: new RedisThrottlerStorage(redisService),
 
-        // TODO: Add Custom Tracker to avoid docker container IPs being counted as unique users
+        // Prefer Cloudflare's CF-Connecting-IP
+        // (stable behind Render's Cloudflare + LB chain, and forged values are rejected by Cloudflare); fall back to req.ip.
+        getTracker: getClientTracker,
       }),
     }),
   ],
