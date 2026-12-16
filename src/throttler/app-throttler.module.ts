@@ -3,6 +3,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { RedisThrottlerStorage } from './redis-throttler-storage';
+import { getClientTracker } from './client-ip-tracker';
 import { RedisModule } from '../redis/redis.module';
 import { RedisService } from '../redis/redis.service';
 
@@ -22,8 +23,9 @@ import { RedisService } from '../redis/redis.service';
         errorMessage: 'Too many requests, please try again later.',
         storage: new RedisThrottlerStorage(redisService),
 
-        // The default tracker keys on req.ip (normalized). Behind a platform proxy
-        // set TRUST_PROXY so req.ip is the real client instead of the proxy's IP.
+        // Prefer Cloudflare's CF-Connecting-IP
+        // (stable behind Render's Cloudflare + LB chain, and forged values are rejected by Cloudflare); fall back to req.ip.
+        getTracker: getClientTracker,
       }),
     }),
   ],
