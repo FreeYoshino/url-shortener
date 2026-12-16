@@ -22,7 +22,7 @@ projects:
       - key: ENABLE_ADMIN_API
         value: "false"
       - key: TRUST_PROXY
-        value: "1"
+        value: "2"
       - key: REDIS_URL
         sync: false
       - key: DATABASE_URL
