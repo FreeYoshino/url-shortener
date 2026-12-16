@@ -1,0 +1,56 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Serialize deploys and never cancel one mid-migration.
+# A newer queued run replaces an older pending one, so the latest green commit is what deploys.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Migrate and deploy
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    environment: production
+    timeout-minutes: 20
+    steps:
+      # workflow_run checks out the default branch by default; pin to the commit CI validated.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      # The prod image has no Prisma CLI; the base stage has it and is exercised by CI.
+      - name: Build migrate image
+        run: docker build --target base -t url-shortener:migrate .
+
+      # Migrations run against the direct (non-pooled) Neon connection.
+      - name: Apply database migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_DIRECT_URL }}
+        run: |
+          if [ -z "$DATABASE_URL" ]; then
+            echo "::error::DATABASE_DIRECT_URL secret is not set for the production environment"
+            exit 1
+          fi
+          docker run --rm \
+            -e DATABASE_URL="$DATABASE_URL" \
+            url-shortener:migrate npx prisma migrate deploy
+
+      # Only reached when migrations succeeded: a failed step above stops the job.
+      - name: Trigger Render deploy
+        env:
+          RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK" ]; then
+            echo "::error::RENDER_DEPLOY_HOOK secret is not set for the production environment"
+            exit 1
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK"
